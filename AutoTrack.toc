@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: AutoTrack
+## Notes: Hunter: switches to the Track spell for your target's creature type, so Improved Tracking's damage bonus applies.
+## Author: Silzie
+## Version: 1.0.0
+## SavedVariablesPerCharacter: AutoTrackDB
+
+AutoTrack.lua
