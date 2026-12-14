@@ -6,7 +6,11 @@
 --  Switching costs a global cooldown, so it only switches while you are not
 --  casting and the global cooldown is free; until then it keeps trying.
 --
---  /autotrack on | off | status
+--  In dungeons and raids (where the target's type is hidden) it reminds you
+--  to set tracking instead; see "Instance reminders" below.
+--
+--  /autotrack on | off | status | debug
+--  /autotrack reminder on | off | reset,  /autotrack enter on | off
 -------------------------------------------------------------------------------
 
 local ADDON = ...
@@ -148,6 +152,132 @@ local function Start()
     end
 end
 
+-------------------------------------------------------------------------------
+--  Instance reminders. Inside dungeons and raids the game hides the target's
+--  creature type, so tracking can't be switched for you there. Instead:
+--    * on entering a dungeon or raid, a raid-warning style message tells you
+--      to set your tracking (once per instance);
+--    * while inside with no creature tracking active, a pulsing on-screen
+--      reminder shows until you pick one (Shift+drag to move it, right-click
+--      to hide it for this instance).
+--  Both only for hunters with points in Improved Tracking.
+-------------------------------------------------------------------------------
+local reminder
+local dismissed = false
+
+-- The active creature Track spell's name, or nil.
+local function ActiveCreatureTracking()
+    for _, spellID in pairs(TYPE_SPELL) do
+        local _, active = FindTracking(spellID)
+        if active then return C_Spell.GetSpellName(spellID) or "creature tracking" end
+    end
+end
+
+-- "party" or "raid" while in a dungeon or raid, else nil.
+local function InstanceKind()
+    local inInst, kind = IsInInstance()
+    if issecret(inInst) or issecret(kind) or not inInst then return nil end
+    if kind == "party" or kind == "raid" then return kind end
+end
+
+local function InstanceKey()
+    local name, _, _, _, _, _, _, instanceID = GetInstanceInfo()
+    if instanceID and not issecret(instanceID) then return instanceID end
+    if name and not issecret(name) then return name end
+    return "?"
+end
+
+local function SaveReminderPos()
+    local point, _, relPoint, x, y = reminder:GetPoint(1)
+    db.reminderPos = { point, relPoint, x, y }
+end
+
+local function BuildReminder()
+    reminder = CreateFrame("Frame", "AutoTrackReminder", UIParent)
+    reminder:SetSize(340, 50)
+    local p = db.reminderPos
+    if p then
+        reminder:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+    else
+        reminder:SetPoint("TOP", UIParent, "TOP", 0, -170)
+    end
+    reminder:SetFrameStrata("HIGH")
+    reminder:SetMovable(true)
+    reminder:SetClampedToScreen(true)
+    reminder:EnableMouse(true)
+    reminder:RegisterForDrag("LeftButton")
+    reminder:SetScript("OnDragStart", function(self) if IsShiftKeyDown() then self:StartMoving() end end)
+    reminder:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); SaveReminderPos() end)
+    reminder:SetScript("OnMouseUp", function(self, button)
+        if button == "RightButton" then
+            dismissed = true
+            self:Hide()
+        end
+    end)
+    reminder:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine("AutoTrack")
+        GameTooltip:AddLine("Improved Tracking only works while you track the enemy's creature type.", 1, 1, 1, true)
+        GameTooltip:AddLine("Shift+drag to move. Right-click to hide for this instance.", 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
+    reminder:SetScript("OnLeave", GameTooltip_Hide)
+
+    local title = reminder:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+    title:SetPoint("TOP")
+    title:SetText("No creature tracking active!")
+    title:SetTextColor(1, 0.35, 0.2)
+    local sub = reminder:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    sub:SetPoint("TOP", title, "BOTTOM", 0, -4)
+    sub:SetText("Pick the Track spell for this instance's enemies.")
+
+    local pulse = reminder:CreateAnimationGroup()
+    pulse:SetLooping("BOUNCE")
+    local fade = pulse:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0.45)
+    fade:SetDuration(0.8)
+    reminder:SetScript("OnShow", function() pulse:Play() end)
+    reminder:SetScript("OnHide", function() pulse:Stop() end)
+    reminder:Hide()
+end
+
+local function UpdateReminder()
+    local show = db.reminder and not dismissed and InstanceKind() ~= nil
+        and HasTalent() and not ActiveCreatureTracking() and not UnitIsDeadOrGhost("player")
+    if show then
+        if not reminder then BuildReminder() end
+        reminder:Show()
+    elseif reminder then
+        reminder:Hide()
+    end
+end
+
+-- Once per instance (a reload or relog inside it doesn't repeat it).
+local function CheckEnter()
+    if not InstanceKind() then
+        db.lastInstance = nil
+        dismissed = false
+        UpdateReminder()
+        return
+    end
+    local key = InstanceKey()
+    if db.lastInstance ~= key then
+        db.lastInstance = key
+        dismissed = false
+        if db.enterReminder and HasTalent() then
+            local now = ActiveCreatureTracking()
+            local msg = "Remember to set your tracking! " .. (now and ("(now: " .. now .. ")") or "(none active)")
+            if RaidNotice_AddMessage and RaidWarningFrame then
+                RaidNotice_AddMessage(RaidWarningFrame, msg, ChatTypeInfo and ChatTypeInfo["RAID_WARNING"] or { r = 1, g = 0.5, b = 0 })
+            end
+            Print(msg)
+            if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING) end
+        end
+    end
+    UpdateReminder()
+end
+
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:SetScript("OnEvent", function(self, event, arg1)
@@ -157,17 +287,27 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         AutoTrackDB = AutoTrackDB or {}
         db = AutoTrackDB
         if db.enabled == nil then db.enabled = true end
+        if db.reminder == nil then db.reminder = true end
+        if db.enterReminder == nil then db.enterReminder = true end
         local _, class = UnitClass("player")
         if class ~= "HUNTER" then return end
         self:RegisterEvent("PLAYER_TARGET_CHANGED")
         -- Talents can change: learning, a respec or a dual spec swap.
-        for _, ev in ipairs({ "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "TRAIT_CONFIG_UPDATED" }) do
+        for _, ev in ipairs({ "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "TRAIT_CONFIG_UPDATED",
+                              "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "MINIMAP_UPDATE_TRACKING",
+                              "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST" }) do
             if not (C_EventUtils and C_EventUtils.IsEventValid and not C_EventUtils.IsEventValid(ev)) then self:RegisterEvent(ev) end
         end
-    elseif event ~= "PLAYER_TARGET_CHANGED" then
-        hasTalent = nil -- re-checked on next use
     elseif event == "PLAYER_TARGET_CHANGED" then
         if db.enabled and not paused then Start() end
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+        hasTalent = nil
+        C_Timer.After(2, CheckEnter) -- the tracking list and instance info settle after loading
+    elseif event == "MINIMAP_UPDATE_TRACKING" or event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+        UpdateReminder()
+    else
+        hasTalent = nil -- talents changed: re-checked on next use
+        UpdateReminder()
     end
 end)
 
@@ -225,6 +365,21 @@ SlashCmdList.AUTOTRACK = function(msg)
         db.enabled = false
         StopTicker()
         Print("off.")
+    elseif msg == "reminder on" or msg == "reminder off" then
+        db.reminder = msg == "reminder on"
+        dismissed = false
+        UpdateReminder()
+        Print("on-screen reminder (no tracking in a dungeon/raid) " .. (db.reminder and "on." or "off."))
+    elseif msg == "enter on" or msg == "enter off" then
+        db.enterReminder = msg == "enter on"
+        Print("reminder when entering a dungeon/raid " .. (db.enterReminder and "on." or "off."))
+    elseif msg == "reminder reset" then
+        db.reminderPos = nil
+        if reminder then
+            reminder:ClearAllPoints()
+            reminder:SetPoint("TOP", UIParent, "TOP", 0, -170)
+        end
+        Print("reminder position reset.")
     else
         local _, class = UnitClass("player")
         local state = class ~= "HUNTER" and "inactive (not a hunter)"
@@ -234,6 +389,8 @@ SlashCmdList.AUTOTRACK = function(msg)
             state = state .. ", but waiting: no points in Improved Tracking"
         end
         Print(("%s. Switches this session: %d."):format(state, switches))
-        Print("/autotrack on | /autotrack off")
+        Print(("Reminders: on-screen %s, on entering %s."):format(
+            db.reminder and "on" or "off", db.enterReminder and "on" or "off"))
+        Print("/autotrack on|off, /autotrack reminder on|off|reset, /autotrack enter on|off")
     end
 end

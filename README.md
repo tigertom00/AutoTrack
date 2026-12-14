@@ -20,10 +20,17 @@ A small World of Warcraft: Forever addon for hunters. When you target an enemy, 
 
 ## Limits
 
-- **Open world only.** Inside dungeons and raids the game hides the target's creature type, name and GUID from addons (secret values), even out of combat, so the addon can't tell what you are targeting there and does nothing. Set your tracking by hand when you zone in.
+- **Switching is open world only.** Inside dungeons and raids the game hides the target's creature type, name and GUID from addons (secret values), even out of combat, so the addon can't tell what you are targeting there and doesn't switch there; the reminders below help you set it by hand.
 - Each switch costs a global cooldown.
 - Uses English creature type names, so it needs an English client.
 - If tracking fails to change three times in a row, it pauses and says so in chat.
+
+## Reminders in dungeons and raids
+
+Because the switch can't work in instances, AutoTrack reminds you instead (only with points in Improved Tracking):
+
+- **On entering** a dungeon or raid: a raid-warning style message and chat line, "Remember to set your tracking!", showing what is active now. Once per instance; a reload inside doesn't repeat it.
+- **While inside with no creature tracking active:** a pulsing "No creature tracking active!" message near the top of the screen until you pick a Track spell. Shift+drag to move it, right-click to hide it for this instance.
 
 ## Commands
 
@@ -31,6 +38,9 @@ A small World of Warcraft: Forever addon for hunters. When you target an enemy, 
 | --- | --- |
 | `/autotrack` | Status and switches this session |
 | `/autotrack on` / `/autotrack off` | Switch it on or off (saved per character, on by default) |
+| `/autotrack reminder on` / `off` | The on-screen reminder (on by default) |
+| `/autotrack reminder reset` | Move the reminder back to its default spot |
+| `/autotrack enter on` / `off` | The message when entering a dungeon or raid (on by default) |
 | `/autotrack debug` | Target info, which values are hidden, the tracking list and the talent check |
 
 ## Install
