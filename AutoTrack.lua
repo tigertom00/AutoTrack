@@ -285,7 +285,30 @@ end
 -------------------------------------------------------------------------------
 local DEFAULT_ICON = "Interface\\Minimap\\Tracking\\None"
 
--- Every entry in the tracking list: { index, name, icon, active }
+-- Spell tracking (one active at a time): hunter Track spells, Find Herbs,
+-- Find Minerals, Sense Undead, ... Everything else in the list (town NPCs,
+-- quests, map markers) is an on/off toggle and several can be on at once.
+local SPELL_TRACK_NAMES = { ["Track Hidden"] = true, ["Sense Undead"] = true, ["Sense Demons"] = true }
+for _, id in pairs(TYPE_SPELL) do
+    local n = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
+    if n then SPELL_TRACK_NAMES[n] = true end
+end
+
+local function IsSpellTracking(info)
+    if type(info.type) == "string" and not issecret(info.type) then
+        return info.type == "spell"
+    end
+    local name = info.name
+    return SPELL_TRACK_NAMES[name] or name:find("^Find ") ~= nil
+        or (name:find("^Track ") ~= nil and not name:find("Quest") and not name:find("Digsite"))
+end
+
+-- Map and quest markers; the rest of the toggles are town NPCs
+local function IsMapEntry(name)
+    return name:find("Quest") or name:find("Point") or name:find("Target") or name:find("Digsite")
+end
+
+-- Every entry in the tracking list: { index, name, icon, active, spell }
 local function TrackingList()
     local list = {}
     if not (C_Minimap and C_Minimap.GetNumTrackingTypes) then return list end
@@ -297,6 +320,7 @@ local function TrackingList()
                 name = info.name,
                 icon = not issecret(info.texture) and info.texture or nil,
                 active = info.active == true,
+                spell = IsSpellTracking(info) and true or false,
             }
         end
     end
@@ -305,7 +329,7 @@ end
 
 local function ActiveTracking()
     for _, e in ipairs(TrackingList()) do
-        if e.active then return e end
+        if e.active and e.spell then return e end
     end
 end
 
@@ -333,23 +357,66 @@ local function UpdateBroker()
     end
 end
 
+local function IsActive(index)
+    local info = C_Minimap.GetTrackingInfo(index)
+    return type(info) == "table" and info.active == true
+end
+
 local function ShowTrackingMenu(owner)
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+    local refresh = MenuResponse and MenuResponse.Refresh
     MenuUtil.CreateContextMenu(owner, function(_, root)
-        root:CreateTitle("Tracking")
-        local list = TrackingList()
-        if #list == 0 then
-            root:CreateTitle("|cff888888Nothing to track|r")
+        local creature, gathering, town, map = {}, {}, {}, {}
+        for _, e in ipairs(TrackingList()) do
+            if e.spell then
+                if e.name:find("^Find ") then
+                    gathering[#gathering + 1] = e
+                else
+                    creature[#creature + 1] = e
+                end
+            elseif IsMapEntry(e.name) then
+                map[#map + 1] = e
+            else
+                town[#town + 1] = e
+            end
         end
-        for _, e in ipairs(list) do
-            local index = e.index
-            root:CreateRadio(IconText(e.icon) .. e.name,
-                function()
-                    local info = C_Minimap.GetTrackingInfo(index)
-                    return type(info) == "table" and info.active == true
-                end,
-                function() C_Minimap.SetTracking(index, true) end)
+
+        -- One spell tracking at a time: radio buttons
+        local function AddSpells(title, list)
+            if #list == 0 then return end
+            root:CreateTitle(title)
+            for _, e in ipairs(list) do
+                local index = e.index
+                root:CreateRadio(IconText(e.icon) .. e.name,
+                    function() return IsActive(index) end,
+                    function() C_Minimap.SetTracking(index, true) end)
+            end
         end
+        AddSpells("Tracking", creature)
+        AddSpells("Gathering", gathering)
+        if #creature + #gathering == 0 then
+            root:CreateTitle("|cff888888No tracking spells known|r")
+        end
+
+        -- On/off toggles in submenus
+        local function AddToggles(label, list)
+            if #list == 0 then return end
+            local on = 0
+            for _, e in ipairs(list) do if e.active then on = on + 1 end end
+            local sub = root:CreateButton(("%s  |cff888888(%d on)|r"):format(label, on))
+            for _, e in ipairs(list) do
+                local index = e.index
+                sub:CreateCheckbox(IconText(e.icon) .. e.name,
+                    function() return IsActive(index) end,
+                    function()
+                        C_Minimap.SetTracking(index, not IsActive(index))
+                        return refresh
+                    end)
+            end
+        end
+        if #town + #map > 0 then root:CreateDivider() end
+        AddToggles("Town", town)
+        AddToggles("Quests & map", map)
     end)
 end
 

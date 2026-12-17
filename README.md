@@ -36,8 +36,8 @@ Because the switch can't work in instances, AutoTrack reminds you instead (only 
 
 AutoTrack adds a Titan Panel plugin (it's a LibDataBroker data source, so other LDB bars work too). Add it from Titan's plugin list: right-click the bar → **Plugins** → **AutoTrack**.
 
-- The bar shows the icon and name of your active tracking (`Beasts`, `Herbs`, …), or `none`.
-- **Left-click** opens a menu of every tracking type you know: the hunter Track spells, plus Find Herbs, Find Minerals and the like if you have the gathering profession. Click one to switch to it.
+- The bar shows the icon and name of your active tracking spell (`Beasts`, `Herbs`, …), or `none`.
+- **Left-click** opens the tracking menu. At the top are your tracking spells, one at a time: the hunter Track spells, and under **Gathering** Find Herbs, Find Minerals and the like if you have the profession. Below are two submenus of on/off checkboxes for the minimap markers: **Town** (Flight Master, Innkeeper, Banker, …) and **Quests & map** (quest markers, points of interest, target, digsites).
 - **Right-click** (hunters) opens AutoTrack's settings: the automatic switch, the dungeon reminder and the message on entering an instance.
 - Hovering shows the active tracking and whether the automatic switch is on.
 
