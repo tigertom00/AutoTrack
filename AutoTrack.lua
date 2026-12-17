@@ -278,9 +278,164 @@ local function CheckEnter()
     UpdateReminder()
 end
 
+-------------------------------------------------------------------------------
+--  Titan Panel / LibDataBroker plugin: shows the active tracking; left-click
+--  for a menu of every tracking type you know (creature tracking, Find Herbs,
+--  Find Minerals, ...), right-click for AutoTrack's settings.
+-------------------------------------------------------------------------------
+local DEFAULT_ICON = "Interface\\Minimap\\Tracking\\None"
+
+-- Every entry in the tracking list: { index, name, icon, active }
+local function TrackingList()
+    local list = {}
+    if not (C_Minimap and C_Minimap.GetNumTrackingTypes) then return list end
+    for i = 1, (C_Minimap.GetNumTrackingTypes() or 0) do
+        local info = C_Minimap.GetTrackingInfo(i)
+        if type(info) == "table" and info.name and not issecret(info.name) then
+            list[#list + 1] = {
+                index = i,
+                name = info.name,
+                icon = not issecret(info.texture) and info.texture or nil,
+                active = info.active == true,
+            }
+        end
+    end
+    return list
+end
+
+local function ActiveTracking()
+    for _, e in ipairs(TrackingList()) do
+        if e.active then return e end
+    end
+end
+
+-- "Track Beasts" -> "Beasts", "Find Herbs" -> "Herbs"
+local function ShortName(name)
+    return (name:gsub("^Track ", ""):gsub("^Find ", ""))
+end
+
+local function IconText(tex)
+    if not tex then return "" end
+    return "|T" .. tex .. ":14:14:0:0:64:64:5:59:5:59|t "
+end
+
+local broker
+
+local function UpdateBroker()
+    if not broker then return end
+    local e = ActiveTracking()
+    if e then
+        broker.icon = e.icon or DEFAULT_ICON
+        broker.text = ShortName(e.name)
+    else
+        broker.icon = DEFAULT_ICON
+        broker.text = "|cff888888none|r"
+    end
+end
+
+local function ShowTrackingMenu(owner)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+    MenuUtil.CreateContextMenu(owner, function(_, root)
+        root:CreateTitle("Tracking")
+        local list = TrackingList()
+        if #list == 0 then
+            root:CreateTitle("|cff888888Nothing to track|r")
+        end
+        for _, e in ipairs(list) do
+            local index = e.index
+            root:CreateRadio(IconText(e.icon) .. e.name,
+                function()
+                    local info = C_Minimap.GetTrackingInfo(index)
+                    return type(info) == "table" and info.active == true
+                end,
+                function() C_Minimap.SetTracking(index, true) end)
+        end
+    end)
+end
+
+local function ShowSettingsMenu(owner)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) or not db then return end
+    local refresh = MenuResponse and MenuResponse.Refresh
+    MenuUtil.CreateContextMenu(owner, function(_, root)
+        root:CreateTitle("AutoTrack")
+        root:CreateCheckbox("Switch tracking to my target's type",
+            function() return db.enabled and not paused end,
+            function()
+                if db.enabled and not paused then
+                    db.enabled = false
+                    StopTicker()
+                else
+                    db.enabled, paused, fails = true, false, 0
+                    Start()
+                end
+                return refresh
+            end)
+        root:CreateCheckbox("Reminder in dungeons and raids",
+            function() return db.reminder end,
+            function()
+                db.reminder = not db.reminder
+                dismissed = false
+                UpdateReminder()
+                return refresh
+            end)
+        root:CreateCheckbox("Message when entering an instance",
+            function() return db.enterReminder end,
+            function()
+                db.enterReminder = not db.enterReminder
+                return refresh
+            end)
+    end)
+end
+
+local LDB = LibStub and LibStub("LibDataBroker-1.1", true)
+if LDB then
+    broker = LDB:NewDataObject("AutoTrack", {
+        type = "data source",
+        label = "Tracking",
+        text = "",
+        icon = DEFAULT_ICON,
+        OnClick = function(self, button)
+            GameTooltip:Hide()
+            if button == "LeftButton" then
+                ShowTrackingMenu(self)
+            elseif button == "RightButton" and select(2, UnitClass("player")) == "HUNTER" then
+                ShowSettingsMenu(self)
+            end
+        end,
+        OnTooltipShow = function(tt)
+            tt:AddLine("AutoTrack")
+            local e = ActiveTracking()
+            tt:AddDoubleLine("Tracking:", e and (IconText(e.icon) .. e.name) or "|cff888888none|r", 1, 1, 1, 1, 1, 1)
+            local _, class = UnitClass("player")
+            if class == "HUNTER" and db then
+                local state
+                if paused then state = "|cffff3333paused|r"
+                elseif not db.enabled then state = "|cff888888off|r"
+                elseif not HasTalent() then state = "|cffffd100no Improved Tracking|r"
+                else state = "|cff33ff33on|r" end
+                tt:AddDoubleLine("Auto-switch:", state, 1, 1, 1)
+            end
+            tt:AddLine(" ")
+            tt:AddLine("|cffaaaaaaLeft-click: change tracking|r")
+            if class == "HUNTER" then
+                tt:AddLine("|cffaaaaaaRight-click: AutoTrack settings|r")
+            end
+        end,
+    })
+end
+
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("MINIMAP_UPDATE_TRACKING") -- panel text, every class
+frame:RegisterEvent("PLAYER_LOGIN")
 frame:SetScript("OnEvent", function(self, event, arg1)
+    if event == "MINIMAP_UPDATE_TRACKING" or event == "PLAYER_LOGIN" then
+        UpdateBroker()
+        if event == "PLAYER_LOGIN" or not db then return end
+        local _, class = UnitClass("player")
+        if class == "HUNTER" then UpdateReminder() end
+        return
+    end
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON then return end
         self:UnregisterEvent("ADDON_LOADED")
@@ -294,7 +449,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         self:RegisterEvent("PLAYER_TARGET_CHANGED")
         -- Talents can change: learning, a respec or a dual spec swap.
         for _, ev in ipairs({ "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "TRAIT_CONFIG_UPDATED",
-                              "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "MINIMAP_UPDATE_TRACKING",
+                              "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
                               "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST" }) do
             if not (C_EventUtils and C_EventUtils.IsEventValid and not C_EventUtils.IsEventValid(ev)) then self:RegisterEvent(ev) end
         end
@@ -303,7 +458,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
         hasTalent = nil
         C_Timer.After(2, CheckEnter) -- the tracking list and instance info settle after loading
-    elseif event == "MINIMAP_UPDATE_TRACKING" or event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+    elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         UpdateReminder()
     else
         hasTalent = nil -- talents changed: re-checked on next use

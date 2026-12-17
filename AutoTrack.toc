@@ -1,8 +1,12 @@
 ## Interface: 16001
 ## Title: AutoTrack
-## Notes: Hunter: switches to the Track spell for your target's creature type, so Improved Tracking's damage bonus applies.
+## Notes: Hunter: switches to the Track spell for your target's creature type, so Improved Tracking's damage bonus applies. Titan Panel / LibDataBroker plugin to see and change tracking.
 ## Author: Silzie
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariablesPerCharacter: AutoTrackDB
+
+libs\LibStub.lua
+libs\CallbackHandler-1.0.lua
+libs\LibDataBroker-1.1.lua
 
 AutoTrack.lua

@@ -1,6 +1,6 @@
 # AutoTrack
 
-A small World of Warcraft: Forever addon for hunters. When you target an enemy, it switches your tracking to the matching Track spell so the **Improved Tracking** talent's damage bonus applies.
+A small World of Warcraft: Forever addon, mainly for hunters. When you target an enemy, it switches your tracking to the matching Track spell so the **Improved Tracking** talent's damage bonus applies.
 
 | Target type | Tracking |
 | --- | --- |
@@ -31,6 +31,17 @@ Because the switch can't work in instances, AutoTrack reminds you instead (only 
 
 - **On entering** a dungeon or raid: a raid-warning style message and chat line, "Remember to set your tracking!", showing what is active now. Once per instance; a reload inside doesn't repeat it.
 - **While inside with no creature tracking active:** a pulsing "No creature tracking active!" message near the top of the screen until you pick a Track spell. Shift+drag to move it, right-click to hide it for this instance.
+
+## Titan Panel
+
+AutoTrack adds a Titan Panel plugin (it's a LibDataBroker data source, so other LDB bars work too). Add it from Titan's plugin list: right-click the bar → **Plugins** → **AutoTrack**.
+
+- The bar shows the icon and name of your active tracking (`Beasts`, `Herbs`, …), or `none`.
+- **Left-click** opens a menu of every tracking type you know: the hunter Track spells, plus Find Herbs, Find Minerals and the like if you have the gathering profession. Click one to switch to it.
+- **Right-click** (hunters) opens AutoTrack's settings: the automatic switch, the dungeon reminder and the message on entering an instance.
+- Hovering shows the active tracking and whether the automatic switch is on.
+
+The plugin works on every class, so it's handy for gathering tracking too. On a hunter with the automatic switch on, targeting an enemy switches back to creature tracking. Turn the automatic switch off from the right-click menu while you gather.
 
 ## Commands
 
