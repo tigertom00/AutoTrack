@@ -54,6 +54,9 @@ The plugin works on every class, so it's handy for gathering tracking too. On a 
 | `/autotrack enter on` / `off` | The message when entering a dungeon or raid (on by default) |
 | `/autotrack debug` | Target info, which values are hidden, the tracking list and the talent check |
 
-## Install
+## Installation
 
-Copy the `AutoTrack` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
+- **With [WowUp](https://wowup.io):** choose **Get Addons**, then **Install from URL**, and paste `https://github.com/tigertom00/AutoTrack`. WowUp then keeps it up to date.
+- **By hand:** download the zip of the [latest release](https://github.com/tigertom00/AutoTrack/releases/latest) and unpack it in `World of Warcraft/_forever_/Interface/AddOns/`.
+
+Restart the game if it's running, as it only finds new addons when it starts.
