@@ -7,13 +7,14 @@
 --  casting and the global cooldown is free; until then it keeps trying.
 --
 --  In dungeons and raids (where the target's type is hidden) it reminds you
---  to set tracking instead; see "Instance reminders" below.
+--  to set tracking instead and suggests which (the list is in Instances.lua);
+--  see "Instance reminders" below.
 --
 --  /autotrack on | off | status | debug
 --  /autotrack reminder on | off | reset,  /autotrack enter on | off
 -------------------------------------------------------------------------------
 
-local ADDON = ...
+local ADDON, ns = ...
 local PREFIX = "|cffabd473AutoTrack:|r "
 
 -- Creature type (as UnitCreatureType reports it, English client) -> Track spell.
@@ -155,21 +156,23 @@ end
 -------------------------------------------------------------------------------
 --  Instance reminders. Inside dungeons and raids the game hides the target's
 --  creature type, so tracking can't be switched for you there. Instead:
---    * on entering a dungeon or raid, a raid-warning style message tells you
---      to set your tracking (once per instance);
---    * while inside with no creature tracking active, a pulsing on-screen
---      reminder shows until you pick one (Shift+drag to move it, right-click
---      to hide it for this instance).
+--    * on entering a dungeon or raid, a raid-warning style message suggests
+--      what to track (once per instance, and again in a wing or part where
+--      something else is better);
+--    * while inside with no creature tracking, or still the one you came in
+--      with when another is better, a pulsing on-screen reminder shows until
+--      you pick one (click it to take the suggestion, Shift+drag to move it,
+--      right-click to hide it for this instance).
 --  Both only for hunters with points in Improved Tracking.
 -------------------------------------------------------------------------------
 local reminder
 local dismissed = false
 
--- The active creature Track spell's name, or nil.
+-- The active creature Track spell's name and spell ID, or nil.
 local function ActiveCreatureTracking()
     for _, spellID in pairs(TYPE_SPELL) do
         local _, active = FindTracking(spellID)
-        if active then return C_Spell.GetSpellName(spellID) or "creature tracking" end
+        if active then return C_Spell.GetSpellName(spellID) or "creature tracking", spellID end
     end
 end
 
@@ -185,6 +188,41 @@ local function InstanceKey()
     if instanceID and not issecret(instanceID) then return instanceID end
     if name and not issecret(name) then return name end
     return "?"
+end
+
+-- What Instances.lua says about where you are: the wing or floor if the map
+-- tells, else the whole instance. nil = not in the list.
+local function InstanceEntry()
+    if not InstanceKind() then return nil end
+    local entry = ns.INSTANCES and ns.INSTANCES[InstanceKey()]
+    if entry and entry.maps then
+        local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+        if map and not issecret(map) and entry.maps[map] then return entry.maps[map] end
+    end
+    return entry
+end
+
+local PLURAL = { Beast = "Beasts", Demon = "Demons", Dragonkin = "Dragonkin", Elemental = "Elementals",
+    Giant = "Giants", Humanoid = "Humanoids", Undead = "Undead" }
+
+-- The Track spell suggested here (spell ID, creature type): the best type, or
+-- the next one in the list whose Track spell you have learned.
+local function SuggestedSpell(entry)
+    if not (entry and entry.best) then return nil end
+    if FindTracking(TYPE_SPELL[entry.best]) then return TYPE_SPELL[entry.best], entry.best end
+    for _, a in ipairs(entry.also or {}) do
+        if FindTracking(TYPE_SPELL[a[1]]) then return TYPE_SPELL[a[1]], a[1] end
+    end
+end
+
+-- "Demons (satyrs, imps), Undead (ghosts)": the other useful types, or nil.
+local function AlsoText(entry, suggested)
+    local parts = {}
+    if entry.best and entry.best ~= suggested then parts[1] = PLURAL[entry.best] .. " (best here, not learned)" end
+    for _, a in ipairs(entry.also or {}) do
+        if a[1] ~= suggested then parts[#parts + 1] = ("%s (%s)"):format(PLURAL[a[1]], a[2]) end
+    end
+    return #parts > 0 and table.concat(parts, ", ") or nil
 end
 
 local function SaveReminderPos()
@@ -212,12 +250,24 @@ local function BuildReminder()
         if button == "RightButton" then
             dismissed = true
             self:Hide()
+        elseif button == "LeftButton" and not IsShiftKeyDown() then
+            local spellID = SuggestedSpell(InstanceEntry())
+            local index = spellID and FindTracking(spellID)
+            if index then C_Minimap.SetTracking(index, true) end
         end
     end)
     reminder:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:AddLine("AutoTrack")
         GameTooltip:AddLine("Improved Tracking only works while you track the enemy's creature type.", 1, 1, 1, true)
+        local entry = InstanceEntry()
+        local spellID, ctype = SuggestedSpell(entry)
+        if spellID then
+            local also = AlsoText(entry, ctype)
+            if also then GameTooltip:AddLine("Also here: " .. also, 1, 0.82, 0, true) end
+            GameTooltip:AddLine("Click to switch to " .. (C_Spell.GetSpellName(spellID) or "it") .. ".", 0.7, 0.7, 0.7, true)
+        end
+        if entry and entry.note then GameTooltip:AddLine(entry.note, 1, 0.82, 0, true) end
         GameTooltip:AddLine("Shift+drag to move. Right-click to hide for this instance.", 0.7, 0.7, 0.7, true)
         GameTooltip:Show()
     end)
@@ -225,11 +275,11 @@ local function BuildReminder()
 
     local title = reminder:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
     title:SetPoint("TOP")
-    title:SetText("No creature tracking active!")
     title:SetTextColor(1, 0.35, 0.2)
+    reminder.title = title
     local sub = reminder:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     sub:SetPoint("TOP", title, "BOTTOM", 0, -4)
-    sub:SetText("Pick the Track spell for this instance's enemies.")
+    reminder.sub = sub
 
     local pulse = reminder:CreateAnimationGroup()
     pulse:SetLooping("BOUNCE")
@@ -242,38 +292,89 @@ local function BuildReminder()
     reminder:Hide()
 end
 
+-- Does the active tracking need a reminder? db.enterTracking is what was active
+-- when the suggestion was made (spell ID, 0 = none); false = you have picked one
+-- since, and your pick is left alone.
+local function TrackingIsFine(entry)
+    local _, active = ActiveCreatureTracking()
+    if entry and entry.none then return true end
+    if not active then return false end
+    local suggested = SuggestedSpell(entry)
+    return not suggested or active == suggested or db.enterTracking == false
+end
+
 local function UpdateReminder()
+    local entry = InstanceEntry()
     local show = db.reminder and not dismissed and InstanceKind() ~= nil
-        and HasTalent() and not ActiveCreatureTracking() and not UnitIsDeadOrGhost("player")
+        and HasTalent() and not UnitIsDeadOrGhost("player") and not TrackingIsFine(entry)
     if show then
         if not reminder then BuildReminder() end
+        local spellID = SuggestedSpell(entry)
+        local now = ActiveCreatureTracking()
+        if spellID then
+            reminder.title:SetText((C_Spell.GetSpellName(spellID) or "Set your tracking") .. "!")
+            reminder.sub:SetText((now and ("Now: " .. now) or "No creature tracking active") .. ". Click to switch.")
+        else
+            reminder.title:SetText("No creature tracking active!")
+            reminder.sub:SetText(entry and entry.note or "Pick the Track spell for this instance's enemies.")
+        end
         reminder:Show()
     elseif reminder then
         reminder:Hide()
     end
 end
 
--- Once per instance (a reload or relog inside it doesn't repeat it).
+-- Tracking changed: inside an instance, remember that you picked one yourself.
+local function TrackingChanged()
+    if db.enterTracking and InstanceKind() then
+        local _, active = ActiveCreatureTracking()
+        if active and active ~= db.enterTracking then db.enterTracking = false end
+    end
+    UpdateReminder()
+end
+
+local function Announce(entry)
+    local now, active = ActiveCreatureTracking()
+    local spellID, ctype = SuggestedSpell(entry)
+    local state = now and ("(now: " .. now .. ")") or "(none active)"
+    local msg
+    if spellID then
+        local name = C_Spell.GetSpellName(spellID) or PLURAL[ctype]
+        msg = (entry.name and (entry.name .. ": ") or "Suggested here: ") .. name
+            .. (active == spellID and " (already on)" or " " .. state)
+    elseif entry and entry.none then
+        Print(entry.note) -- nothing to set: no warning
+        return
+    else
+        msg = "Remember to set your tracking! " .. state
+    end
+    if RaidNotice_AddMessage and RaidWarningFrame then
+        RaidNotice_AddMessage(RaidWarningFrame, msg, ChatTypeInfo and ChatTypeInfo["RAID_WARNING"] or { r = 1, g = 0.5, b = 0 })
+    end
+    Print(msg)
+    local also = spellID and AlsoText(entry, ctype)
+    if also then Print("Also here: " .. also .. ".") end
+    if entry and entry.note then Print(entry.note) end
+    if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING) end
+end
+
+-- Once per instance (a reload or relog inside it doesn't repeat it), and again
+-- where the suggestion changes: another wing, or a new part of the dungeon.
 local function CheckEnter()
     if not InstanceKind() then
-        db.lastInstance = nil
+        db.lastInstance, db.lastSuggested, db.enterTracking = nil, nil, nil
         dismissed = false
         UpdateReminder()
         return
     end
     local key = InstanceKey()
-    if db.lastInstance ~= key then
-        db.lastInstance = key
+    local entry = InstanceEntry()
+    local suggested = SuggestedSpell(entry)
+    if db.lastInstance ~= key or (suggested and db.lastSuggested ~= suggested) then
+        db.lastInstance, db.lastSuggested = key, suggested
+        db.enterTracking = select(2, ActiveCreatureTracking()) or 0
         dismissed = false
-        if db.enterReminder and HasTalent() then
-            local now = ActiveCreatureTracking()
-            local msg = "Remember to set your tracking! " .. (now and ("(now: " .. now .. ")") or "(none active)")
-            if RaidNotice_AddMessage and RaidWarningFrame then
-                RaidNotice_AddMessage(RaidWarningFrame, msg, ChatTypeInfo and ChatTypeInfo["RAID_WARNING"] or { r = 1, g = 0.5, b = 0 })
-            end
-            Print(msg)
-            if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING) end
-        end
+        if db.enterReminder and HasTalent() then Announce(entry) end
     end
     UpdateReminder()
 end
@@ -382,12 +483,14 @@ local function ShowTrackingMenu(owner)
         end
 
         -- One spell tracking at a time: radio buttons
+        local suggestedID = SuggestedSpell(InstanceEntry())
+        local suggested = suggestedID and C_Spell.GetSpellName(suggestedID)
         local function AddSpells(title, list)
             if #list == 0 then return end
             root:CreateTitle(title)
             for _, e in ipairs(list) do
                 local index = e.index
-                root:CreateRadio(IconText(e.icon) .. e.name,
+                root:CreateRadio(IconText(e.icon) .. e.name .. (e.name == suggested and "  |cff33ff33(suggested here)|r" or ""),
                     function() return IsActive(index) end,
                     function() C_Minimap.SetTracking(index, true) end)
             end
@@ -481,6 +584,14 @@ if LDB then
                 elseif not HasTalent() then state = "|cffffd100no Improved Tracking|r"
                 else state = "|cff33ff33on|r" end
                 tt:AddDoubleLine("Auto-switch:", state, 1, 1, 1)
+                local entry = InstanceEntry()
+                local spellID, ctype = SuggestedSpell(entry)
+                if spellID then
+                    tt:AddDoubleLine("Suggested here:", C_Spell.GetSpellName(spellID) or PLURAL[ctype], 1, 1, 1, 0.2, 1, 0.2)
+                    local also = AlsoText(entry, ctype)
+                    if also then tt:AddLine("Also here: " .. also, 1, 0.82, 0, true) end
+                end
+                if entry and entry.note then tt:AddLine(entry.note, 1, 0.82, 0, true) end
             end
             tt:AddLine(" ")
             tt:AddLine("|cffaaaaaaLeft-click: change tracking|r")
@@ -500,7 +611,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         UpdateBroker()
         if event == "PLAYER_LOGIN" or not db then return end
         local _, class = UnitClass("player")
-        if class == "HUNTER" then UpdateReminder() end
+        if class == "HUNTER" then TrackingChanged() end
         return
     end
     if event == "ADDON_LOADED" then
@@ -516,7 +627,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         self:RegisterEvent("PLAYER_TARGET_CHANGED")
         -- Talents can change: learning, a respec or a dual spec swap.
         for _, ev in ipairs({ "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "TRAIT_CONFIG_UPDATED",
-                              "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
+                              "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
                               "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST" }) do
             if not (C_EventUtils and C_EventUtils.IsEventValid and not C_EventUtils.IsEventValid(ev)) then self:RegisterEvent(ev) end
         end
@@ -525,6 +636,8 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
         hasTalent = nil
         C_Timer.After(2, CheckEnter) -- the tracking list and instance info settle after loading
+    elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" then
+        if InstanceKind() and db.lastInstance == InstanceKey() then CheckEnter() end -- maybe another wing
     elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         UpdateReminder()
     else
@@ -561,6 +674,8 @@ SlashCmdList.AUTOTRACK = function(msg)
             sec(UnitCreatureType("target")), sec(UnitCanAttack("player", "target")),
             sec(UnitName("target")), sec(guid), npcID))
         Print(("instance=%s (%s) combat=%s"):format(sec(inInst), sec(instType), s(InCombatLockdown())))
+        Print(("instance ID=%s map=%s suggested=%s"):format(s(InstanceKey()),
+            sec(C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")), s(SuggestedSpell(InstanceEntry()))))
         local want = TargetSpell()
         Print(("wanted spell: %s (%s)"):format(s(want), s(want and C_Spell.GetSpellName(want))))
         local n = C_Minimap and C_Minimap.GetNumTrackingTypes and C_Minimap.GetNumTrackingTypes()

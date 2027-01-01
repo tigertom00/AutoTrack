@@ -29,8 +29,16 @@ A small World of Warcraft: Forever addon, mainly for hunters. When you target an
 
 Because the switch can't work in instances, AutoTrack reminds you instead (only with points in Improved Tracking):
 
-- **On entering** a dungeon or raid: a raid-warning style message and chat line, "Remember to set your tracking!", showing what is active now. Once per instance; a reload inside doesn't repeat it.
-- **While inside with no creature tracking active:** a pulsing "No creature tracking active!" message near the top of the screen until you pick a Track spell. Shift+drag to move it, right-click to hide it for this instance.
+- **On entering** a dungeon or raid: a raid-warning style message with the suggested Track spell and what is active now, for example "Stratholme, living side: Track Undead (now: Track Beasts)". Chat also lists the other useful types there and what they are for. Once per instance, and again in a wing or part where another type is better; a reload inside doesn't repeat it.
+- **While inside with no creature tracking, or still the one you came in with when another is better:** a pulsing message near the top of the screen until you pick a Track spell. Click it to switch to the suggestion, Shift+drag to move it, right-click to hide it for this instance. If you pick a different Track spell yourself, it leaves you alone.
+
+### Where the suggestions come from
+
+- **Classic dungeons and raids:** the type with the largest share of the enemies' total health, counted from the [CMaNGOS classic database](https://github.com/cmangos/classic-db). Forever may have changed some of them.
+- **New Forever dungeons and raids:** the types of their mobs on Wowhead. How many of each there are isn't known, so these are less certain.
+- If you haven't learned the best Track spell yet, it suggests the next one on the list that you know.
+
+The list is in `Instances.lua` and easy to change.
 
 ## Titan Panel
 
@@ -39,7 +47,7 @@ AutoTrack adds a Titan Panel plugin (it's a LibDataBroker data source, so other 
 - The bar shows the icon and name of your active tracking spell (`Beasts`, `Herbs`, …), or `none`.
 - **Left-click** opens the tracking menu. At the top are your tracking spells, one at a time: the hunter Track spells, and under **Gathering** Find Herbs, Find Minerals and the like if you have the profession. Below are two submenus of on/off checkboxes for the minimap markers: **Town** (Flight Master, Innkeeper, Banker, …) and **Quests & map** (quest markers, points of interest, target, digsites).
 - **Right-click** (hunters) opens AutoTrack's settings: the automatic switch, the dungeon reminder and the message on entering an instance.
-- Hovering shows the active tracking and whether the automatic switch is on.
+- Hovering shows the active tracking, whether the automatic switch is on and, in a dungeon or raid, the suggested tracking. The tracking menu marks it too.
 
 The plugin works on every class, so it's handy for gathering tracking too. On a hunter with the automatic switch on, targeting an enemy switches back to creature tracking. Turn the automatic switch off from the right-click menu while you gather.
 
